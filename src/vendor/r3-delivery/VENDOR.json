@@ -1,0 +1,13 @@
+{
+  "format": "r3-whitelabel-vendor/1",
+  "source": "@r3js/lib-r3 src/server/delivery/",
+  "libR3Version": "16.343.0",
+  "libR3Commit": "905dfefc76f7b503b0ae26341de953d762600fef",
+  "note": "Copied byte for byte. Never edit these files here: change them in lib-r3 and copy again (r3 whitelabel:publish refuses drift).",
+  "files": {
+    "bundleIntegrity.js": "7fef757878ac76a08e8c745472cf9e9a4de8b7fbdb5d44f7ca6444060d5c66b4",
+    "deliveryAuth.js": "59c9e31be4909b711839958492713e3a77ba247a0debf220d6bd3b45fafd55e4",
+    "pull.js": "cd06af132ec7121b2d69e21c1cbcdebf729d6955da06c472cbb79af3f2de031e",
+    "tar.js": "09187b1515cc9c104a1c5b3ab2ffd68c905b89b7f82b0591a5b4c6f159125991"
+  }
+}

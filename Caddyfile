@@ -1,0 +1,25 @@
+# Caddy in front of the receiver: HTTPS certificates on demand, but ONLY for the hosts the
+# receiver allows (DOMAIN and DOMAINS in .env), checked through its /_r3/caddy-ask endpoint.
+{
+	email {$ACME_EMAIL}
+	on_demand_tls {
+		ask http://receiver:8080/_r3/caddy-ask
+	}
+}
+
+https:// {
+	tls {
+		on_demand
+	}
+	# The ask check is for Caddy only, never answered to the internet.
+	handle /_r3/caddy-ask {
+		respond 404
+	}
+	handle {
+		reverse_proxy receiver:8080
+	}
+}
+
+http:// {
+	redir https://{host}{uri} permanent
+}

@@ -1,0 +1,39 @@
+# r3-whitelabel-server + Caddy (automatic HTTPS).
+#   1. cp .env.example .env   and fill in DOMAIN, ACME_EMAIL (and PAIRING_CODE)
+#   2. docker compose up -d --build
+# Caddy gets a certificate only for DOMAIN and the hosts in DOMAINS (the receiver's /_r3/caddy-ask).
+services:
+  receiver:
+    image: ghcr.io/r3js-official/r3-whitelabel-server:${RECEIVER_VERSION:-latest}
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATA_DIR: /data
+      PORT: "8080"
+      PUBLIC_URL: https://${DOMAIN:?set DOMAIN in .env}
+    volumes:
+      - receiver-data:/data
+    expose:
+      - "8080"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - receiver
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  receiver-data:
+  caddy-data:
+  caddy-config:
