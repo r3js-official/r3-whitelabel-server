@@ -73,7 +73,7 @@ docker compose logs receiver
 ```
 
 `--build` builds the image from this folder. You can drop `--build` to use the published image
-`ghcr.io/r3js-official/r3-whitelabel-server` instead (pin a version with `RECEIVER_VERSION=0.1.0` in `.env`).
+`ghcr.io/r3js-official/r3-whitelabel-server` instead (pin a version with `RECEIVER_VERSION=0.1.1` in `.env`).
 
 The compose file runs two containers:
 
@@ -86,7 +86,7 @@ Check it:
 
 ```sh
 curl -s https://games.example.com/_r3/health      # or: wget -qO- https://games.example.com/_r3/health
-# {"ok":true,"version":"0.1.0","paired":true,"target":"rcv-xxxxxxxxxx"}
+# {"ok":true,"version":"0.1.1","paired":true,"target":"rcv-xxxxxxxxxx"}
 docker compose exec receiver r3-whitelabel status
 ```
 

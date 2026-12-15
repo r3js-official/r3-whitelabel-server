@@ -5,6 +5,8 @@ on:
     branches: [main]
     tags: ['v*']
   pull_request:
+  # Start a run by hand (Actions → ci → Run workflow); pick a vX.Y.Z tag to rebuild and push its image.
+  workflow_dispatch:
 
 permissions:
   contents: read
