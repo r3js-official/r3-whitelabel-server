@@ -3,7 +3,7 @@
  *
  *   state.json              {format: 'r3-whitelabel-state/1', api, target, pinnedKeyIds, pairedAt,
  *                            pollSeconds, webhook, unpairedAt}       (no secret in it)
- *   status.json             {lastPollAt, lastError}                  (written by the poller)
+ *   status.json             {lastPollAt, lastError, lastErrorCode, lastInstallAt}  (poller; install)
  *   r3-export-keys.json     R3's public key list as last fetched (so verify / install work offline)
  *   secrets/delivery-token  0600
  *   secrets/webhook-secret  0600 (only when R3 will call the webhook)
@@ -53,7 +53,7 @@ export function createStore(dataDir) {
     },
     writeState(state) { writeAtomic(file('state.json'), `${JSON.stringify({format: STATE_FORMAT, ...state}, null, 2)}\n`); },
 
-    readStatus() { return readJson(file('status.json')) || {lastPollAt: null, lastError: null}; },
+    readStatus() { return readJson(file('status.json')) || {lastPollAt: null, lastError: null, lastErrorCode: null, lastInstallAt: null}; },
     writeStatus(status) { writeAtomic(file('status.json'), `${JSON.stringify(status, null, 2)}\n`); },
 
     readKeyList() { return readJson(file('r3-export-keys.json')); },

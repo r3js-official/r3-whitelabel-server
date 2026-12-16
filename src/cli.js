@@ -15,6 +15,7 @@ import {createReceiverServer} from './http/server.js';
 import {applyInstalled, installTar, listVersions, liveFolder, parseFolder, readFolderFiles, switchLive, verifyTar} from './install.js';
 import {trustedKeysFromList, verifyBundleIntegrity, bundleHashOf, MANIFEST_FILE, SIGNATURE_FILE} from './vendor/r3-delivery/bundleIntegrity.js';
 import {VERSION} from './version.js';
+import {receiverStatus} from './receiverStatus.js';
 
 const USAGE = `usage: r3-whitelabel <command>
 
@@ -77,7 +78,7 @@ function statusOf(store) {
     slugs.push({slug, live, releaseNumber, bundleHash, keyId, versions: versions.map((v) => v.folder)});
   }
   return {paired: store.isPaired(), target: state ? state.target : null, unpairedAt: state ? state.unpairedAt : null,
-    lastPollAt: status.lastPollAt, lastError: status.lastError, slugs};
+    lastPollAt: status.lastPollAt, lastError: status.lastError, slugs, receiver: receiverStatus({store, version: VERSION})};
 }
 
 async function serve(config, store, log) {
@@ -127,9 +128,9 @@ async function main(argv) {
     case 'pair': {
       const code = args[0] || config.pairingCode;
       if (!code) throw new UsageError('pair needs a code: r3-whitelabel pair R3P-XXXX-XXXX-XXXX (or set PAIRING_CODE)');
-      const {target} = await pairReceiver({config, store, code, version: VERSION, log: (l) => process.stderr.write(`${l}\n`)});
+      // pairReceiver's one log line is `PAIRED <target> (key ids …; webhook on|off)`: printed once, on stdout.
+      await pairReceiver({config, store, code, version: VERSION, log: out});
       try { await trustedKeys(config, store); } catch (error) { process.stderr.write(`note: R3's key list could not be cached yet (${error.message}); the first pull fetches it\n`); }
-      out(`PAIRED ${target}`);
       return 0;
     }
     case 'status': {
@@ -138,10 +139,17 @@ async function main(argv) {
       out(s.paired ? `paired with ${s.target}` : s.unpairedAt ? `UNPAIRED since ${s.unpairedAt} (was ${s.target}): serving what is installed, no updates` : 'not paired');
       out(`last poll: ${s.lastPollAt || 'never'}${s.lastError ? `   last error: ${s.lastError}` : ''}`);
       if (!s.slugs.length) out('nothing installed yet');
+      const mb = s.receiver.freeBytes === null ? '?' : (s.receiver.freeBytes / 1e6).toFixed(0);
+      out(`data dir: ${s.receiver.writable ? 'writable' : 'NOT WRITABLE'}, ${mb} MB free; clock ${s.receiver.now}`);
       for (const x of s.slugs) out(`/${x.slug}/  live ${x.live || '(none)'}  release ${x.releaseNumber ?? '-'}  bundle ${x.bundleHash ? `${x.bundleHash.slice(0, 12)}…` : '-'}  versions ${x.versions.join(', ')}`);
       return 0;
     }
     case 'pull': {
+      const state = store.readState();
+      if (!store.readSecret('delivery-token') || !state || !state.target) {
+        const was = state && state.unpairedAt ? `UNPAIRED since ${state.unpairedAt} (was ${state.target}): ` : 'NOT PAIRED: ';
+        throw new Error(`${was}make a code in R3 (Pair a server) and run r3-whitelabel pair <code>`);
+      }
       const result = await createPoller({config, store, log}).pullOnce();
       out(`${result.outcome}${result.error ? `: ${result.error}` : ''}`);
       return result.outcome === 'ok' ? 0 : 1;
@@ -169,6 +177,7 @@ async function main(argv) {
       if (!parseFolder(folder)) throw new UsageError(`cannot tell the version folder from ${JSON.stringify(path.basename(file))}: keep the downloaded name (<slug>-r<n>.tar) or pass --as <slug>-r<n>`);
       const result = installTar({dataDir: store.dataDir, tar: readFileSync(file), folder, trustedKeys: await trustedKeys(config, store), keepVersions: config.keepVersions, log: out});
       if (!result.installed) out(`ALREADY THERE  ${folder}`);
+      else store.writeStatus({...store.readStatus(), lastInstallAt: new Date().toISOString()});
       return 0;
     }
     case 'switch': {

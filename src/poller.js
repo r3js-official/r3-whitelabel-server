@@ -9,12 +9,18 @@
  *  - Network errors and 5xx: back off 60 s → 120 s → … → 1 h, then back to the interval on success.
  *  - A delivery that fails to verify or install: logged by name, retried next poll (the cursor only
  *    moves past fully installed pages), the live copy untouched.
+ *
+ * status.json gets {lastPollAt, lastError (the message, for people), lastErrorCode (receiverStatus.js
+ * POLL_ERROR_CODE, for R3), lastInstallAt}. Every feed request carries the R3-Receiver-Status header:
+ * the `fetch` handed to the vendored pullDeliveries is wrapped, so the vendored file stays byte-equal.
  */
 import {openSync, closeSync, writeSync, readFileSync, rmSync, mkdirSync} from 'node:fs';
 import path from 'node:path';
 
 import {pullDeliveries} from './vendor/r3-delivery/pull.js';
 import {applyInstalled, listVersions} from './install.js';
+import {receiverStatus, STATUS_HEADER} from './receiverStatus.js';
+import {VERSION} from './version.js';
 
 const BACKOFF_START = 60;
 const BACKOFF_MAX = 3600;
@@ -49,7 +55,7 @@ function takePullLock(dataDir) {
   return null;
 }
 
-export function createPoller({config, store, log, fetch: fetchFn = globalThis.fetch, now = () => new Date()}) {
+export function createPoller({config, store, log, fetch: fetchFn = globalThis.fetch, now = () => new Date(), version = VERSION}) {
   let errors = 0;
   let lastUnpairedLog = 0;
   let running = null;
@@ -59,6 +65,12 @@ export function createPoller({config, store, log, fetch: fetchFn = globalThis.fe
   let last = null;
 
   const intervalFor = (state) => config.pollSeconds ?? state.pollSeconds;
+  /** status.json for this poll; lastInstallAt survives polls that install nothing. */
+  const recordPoll = ({lastError, lastErrorCode, installed = false}) => {
+    const at = now().toISOString();
+    const previous = store.readStatus().lastInstallAt ?? null;
+    store.writeStatus({lastPollAt: at, lastError, lastErrorCode, lastInstallAt: installed ? at : previous});
+  };
   const allFolders = () => new Set([...listVersions(store.dataDir).values()].flat().map((v) => v.folder));
 
   function noteUnpaired(state, reason) {
@@ -96,9 +108,13 @@ export function createPoller({config, store, log, fetch: fetchFn = globalThis.fe
     const api = state.api;
     const feedPrefix = `${api}/deliveries/${state.target}?`;
     let feedAnswer = null;
-    const watched = async (url, init) => {
-      const res = await fetchFn(url, init);
-      if (String(url).startsWith(feedPrefix)) {
+    let keyStatus = null;
+    // Computed once per poll, before it changes status.json: lastPollAt is the previous poll.
+    const statusHeader = JSON.stringify(receiverStatus({store, version, now}));
+    const watched = async (url, init = {}) => {
+      const isFeed = String(url).startsWith(feedPrefix);
+      const res = await fetchFn(url, isFeed ? {...init, headers: {...init.headers, [STATUS_HEADER]: statusHeader}} : init);
+      if (isFeed) {
         feedAnswer = {status: res.status, code: null};
         if (res.status !== 200) {
           try { feedAnswer.code = JSON.parse(await res.clone().text()).code || null; } catch { /* the status says it */ }
@@ -111,22 +127,26 @@ export function createPoller({config, store, log, fetch: fetchFn = globalThis.fe
     let out;
     try {
       const keyRes = await fetchFn(`${api}/.well-known/r3-export-keys.json`, {redirect: 'error'});
+      keyStatus = keyRes.status;
       if (keyRes.status !== 200) throw new Error(`the key list answered ${keyRes.status}`);
       const keyList = await keyRes.json();
       out = await pullDeliveries({api, target: state.target, token, root: store.versionsDir, pinnedKeyIds: state.pinnedKeyIds, keyList,
         fetch: watched, log: (line) => log.info(line)});
       store.writeKeyList(keyList);
     } catch (error) {
-      const at = now().toISOString();
       if (feedAnswer && (feedAnswer.status === 401 || (feedAnswer.status === 404 && feedAnswer.code === 'target_not_found'))) {
-        store.writeStatus({lastPollAt: at, lastError: `unpaired: the feed answered ${feedAnswer.status}${feedAnswer.code ? ` ${feedAnswer.code}` : ''}`});
+        recordPoll({lastError: `unpaired: the feed answered ${feedAnswer.status}${feedAnswer.code ? ` ${feedAnswer.code}` : ''}`, lastErrorCode: 'unpaired'});
         errors = 0;
         return noteUnpaired(state, `${feedAnswer.status}${feedAnswer.code ? ` ${feedAnswer.code}` : ''}`);
       }
       errors += 1;
       const nextDelaySeconds = Math.min(BACKOFF_START * 2 ** (errors - 1), BACKOFF_MAX);
       const why = error.cause ? `${error.message} (${error.cause.code || error.cause.message})` : error.message;
-      store.writeStatus({lastPollAt: at, lastError: why});
+      let lastErrorCode = 'internal';
+      if (keyStatus !== null && keyStatus !== 200) lastErrorCode = `keys_http_${keyStatus}`;
+      else if (feedAnswer && feedAnswer.status !== 200) lastErrorCode = `feed_http_${feedAnswer.status}`;
+      else if (error.cause || (error instanceof TypeError && /fetch failed/.test(error.message))) lastErrorCode = 'unreachable';
+      recordPoll({lastError: why, lastErrorCode});
       log.warn(`PULL FAILED: ${why}; next try in ${nextDelaySeconds} s`);
       return {outcome: 'error', error: why, nextDelaySeconds};
     }
@@ -135,7 +155,7 @@ export function createPoller({config, store, log, fetch: fetchFn = globalThis.fe
     const fresh = [...allFolders()].filter((f) => !before.has(f));
     const switched = applyInstalled({dataDir: store.dataDir, folders: fresh, keepVersions: config.keepVersions, log: (l) => log.info(l)});
     const lastError = out.failed.length ? out.failed.map((f) => `${f.folder}: ${f.error}`).join('; ') : null;
-    store.writeStatus({lastPollAt: now().toISOString(), lastError});
+    recordPoll({lastError, lastErrorCode: out.failed.length ? 'delivery_failed' : null, installed: out.installed.length > 0});
     return {outcome: out.failed.length ? 'failed' : 'ok', installed: out.installed, failed: out.failed, switched, nextDelaySeconds: intervalFor(state)};
   }
 

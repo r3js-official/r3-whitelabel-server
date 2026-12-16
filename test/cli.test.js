@@ -27,7 +27,8 @@ test('pair <code> prints PAIRED <target>; status --json shows it; install <tar> 
   const env = {R3_API: r3.origin, DATA_DIR: dataDir};
   const paired = await run(['pair', r3.addCode('R3P-CLII-0000-0001')], env);
   assert.equal(paired.code, 0, paired.stderr);
-  assert.match(paired.stdout, new RegExp(`^PAIRED ${r3.target}$`, 'm'));
+  assert.match(paired.stdout, new RegExp(`^PAIRED ${r3.target} \\(key ids [0-9a-f]{12}…; webhook off\\)$`, 'm'));
+  assert.equal((paired.stdout + paired.stderr).match(/PAIRED/g).length, 1, 'PAIRED is printed once');
 
   const b = makeBundle({key: r3.key, slug: 'tool', releaseNumber: 7});
   const tarFile = path.join(mkdtempSync(path.join(os.tmpdir(), 'wl-dl-')), 'tool-r3.tar');
@@ -118,4 +119,36 @@ test('an unknown command exits 2 with the usage', async () => {
   const r = await run(['frobnicate'], {DATA_DIR: mkdtempSync(path.join(os.tmpdir(), 'wl-cli-'))});
   assert.equal(r.code, 2);
   assert.match(r.stderr, /usage/i);
+});
+
+test('pull when not paired exits 1 with a clear message (and calls nothing)', async () => {
+  const dataDir = mkdtempSync(path.join(os.tmpdir(), 'wl-cli-'));
+  const before = r3.feedRequests;
+  const r = await run(['pull'], {R3_API: r3.origin, DATA_DIR: dataDir});
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /NOT PAIRED: make a code in R3 \(Pair a server\) and run r3-whitelabel pair <code>/);
+  assert.equal(r3.feedRequests, before);
+});
+
+test('pull after an unpair exits 1 and says how to pair again', async () => {
+  const dataDir = mkdtempSync(path.join(os.tmpdir(), 'wl-cli-'));
+  const env = {R3_API: r3.origin, DATA_DIR: dataDir};
+  assert.equal((await run(['pair', r3.addCode('R3P-CLII-0000-0005')], env)).code, 0);
+  assert.equal((await run(['unpair-local'], env)).code, 0);
+  const r = await run(['pull'], env);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /UNPAIRED.*r3-whitelabel pair <code>/s);
+});
+
+test('status shows the local facts Test server reads: writable, free space, clock, protocol', async () => {
+  const dataDir = mkdtempSync(path.join(os.tmpdir(), 'wl-cli-'));
+  const env = {R3_API: r3.origin, DATA_DIR: dataDir};
+  await run(['pair', r3.addCode('R3P-CLII-0000-0006')], env);
+  const s = JSON.parse((await run(['status', '--json'], env)).stdout);
+  assert.equal(s.receiver.writable, true);
+  assert.ok(s.receiver.freeBytes > 0);
+  assert.equal(s.receiver.protocol, 'r3-receiver/1');
+  assert.ok(Date.parse(s.receiver.now) > 0);
+  const text = await run(['status'], env);
+  assert.match(text.stdout, /^data dir: writable, [0-9,.]+ MB free; clock \S+Z$/m);
 });

@@ -73,7 +73,7 @@ docker compose logs receiver
 ```
 
 `--build` builds the image from this folder. You can drop `--build` to use the published image
-`ghcr.io/r3js-official/r3-whitelabel-server` instead (pin a version with `RECEIVER_VERSION=0.1.1` in `.env`).
+`ghcr.io/r3js-official/r3-whitelabel-server` instead (pin a version with `RECEIVER_VERSION=0.2.0` in `.env`).
 
 The compose file runs two containers:
 
@@ -86,7 +86,7 @@ Check it:
 
 ```sh
 curl -s https://games.example.com/_r3/health      # or: wget -qO- https://games.example.com/_r3/health
-# {"ok":true,"version":"0.1.1","paired":true,"target":"rcv-xxxxxxxxxx"}
+# {"ok":true,"version":"0.2.0","protocol":"r3-receiver/1","paired":true,"target":"rcv-xxxxxxxxxx"}
 docker compose exec receiver r3-whitelabel status
 ```
 
@@ -104,37 +104,37 @@ git clone https://github.com/r3js-official/r3-whitelabel-server.git && cd r3-whi
 docker build -t r3-whitelabel-server .
 docker run -d --name r3-receiver --restart unless-stopped \
   -p 127.0.0.1:8080:8080 -v r3-receiver-data:/data \
-  -e R3_API=https://api.r3js.org \
   -e PUBLIC_URL=https://games.example.com \
   -e PAIRING_CODE=R3P-XXXX-XXXX-XXXX \
   r3-whitelabel-server
 docker logs r3-receiver | grep PAIRED
 ```
 
-`R3_API=https://api.r3js.org` is the default and may be left out. For R3's dev / testing environment use
-`R3_API=https://api.dev.r3js.org`: a pairing code works only on the R3 that made it.
+`R3_API=https://api.r3js.org` is the default: leave it out when you pair with a code from r3js.org. Only for R3's
+own dev / testing environment use `R3_API=https://api.dev.r3js.org`: a pairing code works only on the R3 that made it.
 
 **Docker, localhost only (no DNS, no inbound ports):**
 
 For a test, or a host whose proxy you set up later. Nothing listens beyond `127.0.0.1`, and the receiver only
-makes outbound HTTPS calls to `R3_API`:
+makes outbound HTTPS calls to R3 (`R3_API`, default `https://api.r3js.org`):
 
 ```sh
 git clone https://github.com/r3js-official/r3-whitelabel-server.git && cd r3-whitelabel-server
 docker build -t r3-whitelabel-server .
 docker run -d --name r3-receiver --restart unless-stopped \
   -p 127.0.0.1:8080:8080 -v r3-receiver-data:/data \
-  -e R3_API=https://api.r3js.org \
   -e PAIRING_CODE=R3P-XXXX-XXXX-XXXX \
   r3-whitelabel-server
 docker logs r3-receiver | grep -E 'PAIRED|PAIRING FAILED'   # expected: INFO  PAIRED rcv-… (…; webhook off)
 wget -qO- http://127.0.0.1:8080/_r3/health                  # or curl -s; expected "paired":true
 ```
 
-(`R3_API=https://api.r3js.org` is the default; use `https://api.dev.r3js.org` for R3's dev / testing environment.)
+(`R3_API` is left out: production is the default. Add `-e R3_API=https://api.dev.r3js.org` only for R3's dev / testing environment.)
 `PUBLIC_URL` is left out here, which is fine, but you lose two things: R3 has no address to send the wake-up call
 to (the log says `webhook off`), so an export arrives at the next check (within 5 minutes) or at once when you run
-`docker exec r3-receiver r3-whitelabel pull`; and R3's **Test connection** button cannot reach the server.
+`docker exec r3-receiver r3-whitelabel pull`; and R3's **Test connection** button cannot ask the server
+itself: it reports when the receiver last checked in instead (fine within the last day; "never polled" until
+its first check).
 The projects are at `http://127.0.0.1:8080/<slug>/`. To go public later, put a proxy in front of it, then
 pair again with `PUBLIC_URL` set (recreate the container with `-e PUBLIC_URL=https://…`, run `pair <new code>`).
 
@@ -143,7 +143,7 @@ pair again with `PUBLIC_URL` set (recreate the container with `-e PUBLIC_URL=htt
 ```sh
 git clone https://github.com/r3js-official/r3-whitelabel-server.git && cd r3-whitelabel-server
 export DATA_DIR=$PWD/data PUBLIC_URL=https://games.example.com
-node src/cli.js pair R3P-XXXX-XXXX-XXXX      # prints: PAIRED rcv-xxxxxxxxxx
+node src/cli.js pair R3P-XXXX-XXXX-XXXX      # prints once: PAIRED rcv-xxxxxxxxxx (key ids …; webhook on)
 node src/cli.js serve                        # listens on :8080 (PORT to change)
 ```
 
@@ -163,8 +163,11 @@ server {
 }
 ```
 
-`PUBLIC_URL` is optional. When it is set, R3 can wake the receiver the moment you export (`/_r3/webhook`), and the
-**Test connection** button in R3 works. Without it, the receiver still gets every export by polling.
+`PUBLIC_URL` is optional. When it is set, R3 can wake the receiver the moment you export (`/_r3/webhook`), and
+R3's **Test server** button (called **Test connection** in older R3 versions) asks the server itself: the public
+`/_r3/health` and the signed `/_r3/selftest` (§5). Without it, the receiver still gets every export by polling, and
+**Test server** reads what the receiver reported on its last check (the `R3-Receiver-Status` header, §5): how long
+ago it checked in, its version, clock, disk space and last error code.
 
 ### Commands for each route
 
@@ -195,7 +198,7 @@ both live in the `/data` volume, and `PAIRING_CODE` is ignored once paired.
    - set `PAIRING_CODE` before the first start (it is redeemed at boot, then ignored; you may delete it afterwards), or
    - run `r3-whitelabel pair <code>`: `docker compose exec receiver r3-whitelabel pair R3P-…`,
      `docker exec r3-receiver r3-whitelabel pair R3P-…`, or `node src/cli.js pair R3P-…`. A running `serve` picks up the new pairing within 5 seconds.
-3. Success prints `PAIRED <target>` and R3 shows **Paired ✓**.
+3. Success prints one line, `PAIRED <target> (key ids …; webhook on|off)`, and R3 shows **Paired ✓**.
 
 What pairing stores: the target name, the token (in `secrets/delivery-token`, mode 0600) and the key ids R3 signs with.
 
@@ -231,12 +234,42 @@ After you change `.env`, run `docker compose up -d` again to apply it.
 - `DOMAINS=play.example.com=space-game` also serves that project at `https://play.example.com/`. Point
   `play.example.com`'s DNS at this server too, and Caddy gets its certificate the first time someone visits.
 - `/` on any other host answers an empty 404. There is no listing of projects.
-- `/_r3/` belongs to the receiver: `/_r3/health` (public; reports only whether the server is paired), `/_r3/webhook`
-  (R3's signed wake-up call). `/_r3/rooms` is reserved for multiplayer in a later version and answers 404.
+- `/_r3/` belongs to the receiver: `/_r3/health` (public; reports only whether the server is paired), `/_r3/selftest`
+  (signed; for R3's **Test server**, below), `/_r3/webhook` (R3's signed wake-up call). `/_r3/rooms` is reserved for
+  multiplayer in a later version and answers 404.
 - Only the files a project's signed manifest lists are served. The headers come from the manifest:
   `Content-Security-Policy` (`connect-src` and `style-src`, exactly as the project was built; a project with no outside
   connections gets `connect-src 'self'`), `immutable` caching
   for content-addressed files under `project/files/`, and `no-cache` for `index.html` and `manifest.json`.
+
+### What R3's Test server sees
+
+R3's **Test server** button runs a list of checks (paired, reachable, certificate, version, keys, clock, disk,
+polling) and shows a fix next to each one that fails. The receiver gives it these facts and nothing else: no paths,
+no project names, no error messages (those stay in `status` and the log on your server).
+
+| Field | Meaning |
+|---|---|
+| `version` | this receiver's version (`package.json`) |
+| `protocol` | the delivery protocol it speaks, `r3-receiver/1` |
+| `pinnedKeyIds` | the R3 signing key ids it trusts (§9) |
+| `now` | its clock (ISO time); R3 warns above 60 s off and fails above 300 s, where webhooks are refused |
+| `writable`, `freeBytes` | whether `DATA_DIR` can be written right now, and the bytes free on it |
+| `lastPollAt`, `lastErrorCode` | its last check of R3 and how it ended: `null` (fine), `unpaired`, `unreachable`, `keys_http_<n>`, `feed_http_<n>`, `delivery_failed` or `internal` |
+| `lastInstallAt` | when it last installed a delivery (`null`: never) |
+
+How R3 gets them:
+
+- **With `PUBLIC_URL`** (a webhook secret from pairing): R3 calls `GET /_r3/selftest` with the header
+  `R3-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(webhook secret, "<t>.")>`, signed like the webhook with an empty
+  body. A valid call within 300 s answers the fields above as JSON; anything else answers `401 {"ok":false}` and is
+  logged as `SELFTEST refused: …`. `/_r3/health` additionally answers `protocol`.
+- **Without `PUBLIC_URL`**: R3 cannot call the server, so every check of the feed carries the same fields as compact
+  JSON in the request header `R3-Receiver-Status` (every receiver sends it, from version 0.2.0). R3 shows what the
+  last check reported; a receiver that is not running reports nothing, and Test server says when it last checked in.
+
+`r3-whitelabel status` prints the same local facts on the box (`data dir: writable, … MB free; clock …`; with
+`--json` under `receiver`).
 
 ## 6. Updating
 
@@ -321,7 +354,7 @@ and pairing returns both ids for a while. Add the new id to `R3_PIN_KEY_IDS` and
 ```
 DATA_DIR/
   state.json              what this server is paired with (no secrets)
-  status.json             last check time and last error
+  status.json             last check time, last error (and its code), last install time
   r3-export-keys.json     R3's public keys as last fetched (so verify works offline)
   secrets/delivery-token  0600
   secrets/webhook-secret  0600 (only when PUBLIC_URL was set at pairing)
@@ -340,6 +373,7 @@ To get updates again, pair again.
 | `cannot reach https://api.r3js.org` | No outbound HTTPS from the host or container. Check the firewall, proxy and DNS (`curl -I https://api.r3js.org` from the host). |
 | `R3_PIN_KEY_IDS ... does not list` | R3 answered with a key you did not pin: a rotated key or the wrong `R3_API`. Compare with §9. |
 | `NOT PAIRED` in the log, health shows `"paired":false` | No pairing yet. Run `r3-whitelabel pair <code>`. |
+| `pull` says `NOT PAIRED: …` or `UNPAIRED since …` and exits 1 | There is nothing to check without a pairing. Make a code in R3 (Pair a server) and run `r3-whitelabel pair <code>`. |
 | `UNPAIRED: run r3-whitelabel pair <code>` | R3 revoked the token (unpaired in R3, or Pair again was used elsewhere). Projects keep being served. Pair again to get updates. |
 | An export doesn't arrive | Without `PUBLIC_URL` (`webhook off` in the log) there is no wake-up call: wait for the next check (`POLL_SECONDS`, 5 minutes by default) or run `r3-whitelabel pull`. Then `r3-whitelabel status` shows `lastError`. Check that the export in R3 went to *this* server. |
 | `FAILED <folder>: the bundle does not verify` | The download was damaged or the signature does not match a pinned key. Nothing was installed and the old version stays live. It is retried at the next check; if it keeps failing, report it to R3 support with the log line. |
@@ -349,7 +383,11 @@ To get updates again, pair again.
 | A manual `pull` installed something, but `docker logs` doesn't show it | Expected: a command you run prints its lines to your terminal; the service log shows only what `serve` did itself. `r3-whitelabel status` shows what is live. |
 | `switch` says `<slug>-r<n> is not installed` | `n` is the folder number from `status`, not R3's release number (§6). |
 | `/` shows nothing (404) | Expected: projects live at `/<slug>/`. For `/`, map the host with `DOMAINS=host=slug`. |
-| Test connection in R3 fails | `PUBLIC_URL` was not set at pairing, or `https://<host>/_r3/health` cannot be reached from the internet. Set `PUBLIC_URL` and pair again. |
+| Test server (Test connection) in R3 fails | With `PUBLIC_URL` set at pairing: `https://<host>/_r3/health` cannot be reached from the internet (DNS, firewall, proxy), or it answers for another pairing. Without `PUBLIC_URL`: R3 has not heard from the receiver recently (`never_polled` before its first check, `not_polling` after that): check that `serve` is running and the log shows no `cannot reach` / `UNPAIRED`, or run `r3-whitelabel pull`. |
+| Test server: `webhook_secret` (and `SELFTEST refused` in the log) | The receiver's webhook secret differs from R3's (an old `/data`, or Pair again was used elsewhere). Pair again. |
+| Test server: `clock_skew` | The server's clock is off by more than 300 s, so signed calls are refused as replays. Enable NTP (`timedatectl set-ntp true`). |
+| Test server: `not_writable` / `disk_low` | `DATA_DIR` is not writable by the receiver (uid 10001 in the image) or nearly full. Fix the volume's owner (`chown -R 10001 <folder>`) or free space; `r3-whitelabel status` shows both. |
+| Test server: `outdated` | This receiver is older than R3 needs: update (`docker compose pull && docker compose up -d`, or `git pull` and restart). |
 | `EACCES` on `/data` with plain Node | Set `DATA_DIR` to a folder your user can write, e.g. `DATA_DIR=$PWD/data`. |
 
 Logs: `docker compose logs -f receiver`, `docker logs -f r3-receiver` (or the `serve` output). Set `LOG_FORMAT=json` to send them to a log collector.

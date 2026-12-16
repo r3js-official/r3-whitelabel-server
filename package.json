@@ -1,6 +1,6 @@
 {
   "name": "r3-whitelabel-server",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Self-hosted receiver for projects delivered from R3: pairs once, pulls signed bundles, serves them.",
   "license": "MIT",
   "type": "module",

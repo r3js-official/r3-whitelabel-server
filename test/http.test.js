@@ -49,10 +49,10 @@ function request(pathname, {method = 'GET', host = '127.0.0.1', headers = {}, bo
   });
 }
 
-test('health is public and minimal: ok, version, paired, target; no slugs, no errors', async () => {
+test('health is public and minimal: ok, version, protocol, paired, target; no slugs, no errors', async () => {
   const res = await request('/_r3/health');
   assert.equal(res.status, 200);
-  assert.deepEqual(JSON.parse(res.body), {ok: true, version: '1.0.0', paired: true, target: r3.target});
+  assert.deepEqual(JSON.parse(res.body), {ok: true, version: '1.0.0', protocol: 'r3-receiver/1', paired: true, target: r3.target});
   assert.ok(!res.body.includes('space'));
 });
 

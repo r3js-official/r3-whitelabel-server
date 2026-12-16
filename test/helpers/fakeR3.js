@@ -19,6 +19,7 @@ export async function startFakeR3({key = newKey(), webhookSecret = null} = {}) {
     deliveries: [],
     pairRequests: [],
     feedRequests: 0,
+    feedHeaders: [], // the request headers of every feed poll (R3-Receiver-Status rides on them)
     installedReports: [],
     feedStatus: null, // e.g. {status: 401, code: 'delivery_token_revoked'} or {status: 503}
     pinnedKeyIds: [key.keyId],
@@ -71,6 +72,7 @@ export async function startFakeR3({key = newKey(), webhookSecret = null} = {}) {
     const feed = /^\/deliveries\/([a-z][a-z0-9-]{1,63})$/.exec(p);
     if (feed && req.method === 'GET') {
       r3.feedRequests += 1;
+      r3.feedHeaders.push(req.headers);
       if (r3.feedStatus) return json(res, r3.feedStatus.status, {error: 'refused', code: r3.feedStatus.code || 'error'});
       if (!authOk) return json(res, 401, {code: 'unauthenticated'});
       if (feed[1] !== r3.target) return json(res, 404, {code: 'target_not_found'});
